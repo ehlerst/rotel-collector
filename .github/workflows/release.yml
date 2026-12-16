@@ -122,17 +122,11 @@ jobs:
           fi
 
           RPM_TOP="$(mktemp -d)"
-          mkdir -p "$RPM_TOP/SOURCES"
+          mkdir -p "$RPM_TOP/SOURCES" "$RPM_TOP/SPECS"
           cp "target/${{ matrix.target }}/release/$BINARY_NAME" "$RPM_TOP/SOURCES/$BINARY_NAME"
           cp "systemd/$BINARY_NAME.service" "$RPM_TOP/SOURCES/$BINARY_NAME.service"
 
-          rpmbuild -bb \
-            --target "${{ matrix.rpm_suffix }}" \
-            --define "_topdir $RPM_TOP" \
-            --define "version $VERSION" \
-            --define "release 1" \
-            --define "binary_name $BINARY_NAME" \
-            - <<'SPEC'
+          sed 's/^          //' > "$RPM_TOP/SPECS/${BINARY_NAME}.spec" <<'SPEC'
           Name: %{binary_name}
           Version: %{version}
           Release: %{release}
@@ -151,6 +145,14 @@ jobs:
           cp %{_sourcedir}/%{binary_name} %{buildroot}/usr/bin/
           cp %{_sourcedir}/%{binary_name}.service %{buildroot}/usr/lib/systemd/system/
           SPEC
+
+          rpmbuild -bb \
+            --target "${{ matrix.rpm_suffix }}" \
+            --define "_topdir $RPM_TOP" \
+            --define "version $VERSION" \
+            --define "release 1" \
+            --define "binary_name $BINARY_NAME" \
+            "$RPM_TOP/SPECS/${BINARY_NAME}.spec"
 
           mv "$RPM_TOP/RPMS/${{ matrix.rpm_suffix }}/"*.rpm .
           rm -rf "$RPM_TOP"
