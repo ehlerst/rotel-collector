@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>rotel-collector — Minimal Rust OTLP → Prometheus Collector</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #121826;
+      --surface-2: #192235;
+      --border: #253047;
+      --text: #e6edf7;
+      --muted: #93a4bd;
+      --accent: #f97316;
+      --accent-soft: rgba(249, 115, 22, 0.14);
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.15);
+      --blue: #38bdf8;
+      --slate: #64748b;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at 15% 0%, #172033 0%, var(--bg) 55%);
+      color: var(--text);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .container {
+      max-width: 1020px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    header {
+      padding: 64px 0 40px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(249, 115, 22, 0.35);
+      color: #fdba74;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      margin-bottom: 18px;
+    }
+
+    h1 {
+      font-size: clamp(2.1rem, 4.5vw, 3.2rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+      margin-bottom: 16px;
+    }
+
+    h1 span { color: var(--accent); }
+
+    .subtitle {
+      font-size: 1.15rem;
+      color: var(--muted);
+      max-width: 720px;
+      margin-bottom: 28px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 14px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      transition: transform 0.12s ease, border-color 0.12s ease;
+    }
+
+    .btn:hover {
+      text-decoration: none;
+      border-color: var(--muted);
+      transform: translateY(-1px);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #0b0f17;
+    }
+
+    .btn-primary:hover {
+      border-color: #fb923c;
+      background: #fb923c;
+    }
+
+    section {
+      padding: 48px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    section:last-of-type { border-bottom: none; }
+
+    h2 {
+      font-size: 1.55rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      margin-bottom: 10px;
+    }
+
+    .section-lead {
+      color: var(--muted);
+      margin-bottom: 28px;
+      max-width: 760px;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 16px;
+      margin-bottom: 32px;
+    }
+
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+
+    .kpi-label {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      margin-bottom: 8px;
+    }
+
+    .kpi-value {
+      font-size: 1.9rem;
+      font-weight: 800;
+      color: var(--green);
+      line-height: 1.1;
+      margin-bottom: 6px;
+    }
+
+    .kpi-sub {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 24px;
+      margin-bottom: 20px;
+    }
+
+    .card h3 {
+      font-size: 1.05rem;
+      margin-bottom: 16px;
+    }
+
+    .bar-group {
+      margin-bottom: 18px;
+    }
+
+    .bar-group:last-child { margin-bottom: 0; }
+
+    .bar-header {
+      display: flex;
+      justify-content: space-between;
+      font-size: 14px;
+      margin-bottom: 6px;
+    }
+
+    .bar-header strong { color: var(--text); }
+    .bar-header span { color: var(--muted); }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: 140px 1fr 90px;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 6px;
+      font-size: 13px;
+    }
+
+    .bar-track {
+      height: 12px;
+      background: var(--surface-2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .bar-fill-rust {
+      height: 100%;
+      background: linear-gradient(90deg, var(--accent), #fb923c);
+      border-radius: 999px;
+    }
+
+    .bar-fill-go {
+      height: 100%;
+      background: var(--slate);
+      border-radius: 999px;
+    }
+
+    .bar-val {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .hw-box {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      padding: 12px 16px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 24px;
+    }
+
+    .hw-box strong { color: var(--text); }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    tr:last-child td { border-bottom: none; }
+
+    .win {
+      color: var(--green);
+      font-weight: 700;
+    }
+
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+    }
+
+    .pipe-step {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+    }
+
+    .pipe-num {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 2px 8px;
+      border-radius: 6px;
+      margin-bottom: 10px;
+    }
+
+    .pipe-step h3 {
+      font-size: 1rem;
+      margin-bottom: 6px;
+    }
+
+    .pipe-step p {
+      font-size: 13.5px;
+      color: var(--muted);
+    }
+
+    pre {
+      background: #070a10;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.55;
+      color: #dbeafe;
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 18px;
+    }
+
+    .note {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 12px;
+    }
+
+    footer {
+      padding: 32px 0 48px;
+      color: var(--muted);
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    @media (max-width: 600px) {
+      .bar-row { grid-template-columns: 110px 1fr 75px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="badge">Rust · OTLP gRPC &amp; HTTP → Prometheus /metrics</div>
+      <h1>Why <span>rotel-collector</span>?</h1>
+      <p class="subtitle">
+        A lean, single-purpose Rust replacement for the OpenTelemetry Collector when all you need is
+        OTLP metrics ingestion (gRPC + HTTP protobuf/JSON) exposed as a Prometheus <code>/metrics</code> endpoint —
+        built to run comfortably on tiny, low-power hardware.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/ehlerst/rotel-collector/releases">Download Releases (.deb / .rpm / .tar.gz)</a>
+        <a class="btn" href="https://github.com/ehlerst/rotel-collector">View on GitHub</a>
+      </div>
+    </header>
+
+    <section>
+      <h2>The Problem</h2>
+      <p class="section-lead">
+        The standard Go OpenTelemetry Collector ships a large plugin registry, traces and logs pipelines,
+        and a garbage-collected runtime. On a constrained 512 MiB Celeron VM whose only job is forwarding
+        ~7,200 OTLP metric series from node exporters and hypervisors to Prometheus, the collector itself
+        becomes the single biggest memory consumer on the machine.
+      </p>
+
+      <div class="hw-box">
+        <span><strong>Test Hardware:</strong> Intel Celeron 2957U @ 1.40 GHz (2 cores)</span>
+        <span><strong>VM RAM:</strong> 512 MiB</span>
+        <span><strong>Workload:</strong> ~7,160–7,474 active series (10 gRPC hosts + HTTP/JSON hypervisor metrics)</span>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">Memory Footprint</div>
+          <div class="kpi-value">3.8× lower</div>
+          <div class="kpi-sub">13.9 MiB cgroup vs 52.7 MiB (4.8× lower peak)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">CPU Usage</div>
+          <div class="kpi-value">3× lower</div>
+          <div class="kpi-sub">0.5% avg vs ~1.5% avg under identical load</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Binary Size</div>
+          <div class="kpi-value">5.5× smaller</div>
+          <div class="kpi-sub">5.2 MB binary (1.2 MB .deb) vs 29 MB</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Virtual Memory</div>
+          <div class="kpi-value">9.4× smaller</div>
+          <div class="kpi-sub">144 MiB VSZ vs 1,357 MiB VSZ</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Measured Comparison (10-minute steady-state run on Celeron 2957U)</h3>
+
+        <div class="bar-group">
+          <div class="bar-header"><strong>Cgroup Memory (steady-state)</strong><span>Lower is better</span></div>
+          <div class="bar-row">
+            <span>rotel-collector</span>
+            <div class="bar-track"><div class="bar-fill-rust" style="width: 26.4%"></div></div>
+            <span class="bar-val">13.9 MiB</span>
+          </div>
+          <div class="bar-row">
+            <span>otelcol-custom</span>
+            <div class="bar-track"><div class="bar-fill-go" style="width: 100%"></div></div>
+            <span class="bar-val">52.7 MiB</span>
+          </div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-header"><strong>Peak Memory</strong><span>Lower is better</span></div>
+          <div class="bar-row">
+            <span>rotel-collector</span>
+            <div class="bar-track"><div class="bar-fill-rust" style="width: 20.7%"></div></div>
+            <span class="bar-val">15.6 MiB</span>
+          </div>
+          <div class="bar-row">
+            <span>otelcol-custom</span>
+            <div class="bar-track"><div class="bar-fill-go" style="width: 100%"></div></div>
+            <span class="bar-val">75.2 MiB</span>
+          </div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-header"><strong>Average CPU</strong><span>Lower is better</span></div>
+          <div class="bar-row">
+            <span>rotel-collector</span>
+            <div class="bar-track"><div class="bar-fill-rust" style="width: 33.3%"></div></div>
+            <span class="bar-val">0.5%</span>
+          </div>
+          <div class="bar-row">
+            <span>otelcol-custom</span>
+            <div class="bar-track"><div class="bar-fill-go" style="width: 100%"></div></div>
+            <span class="bar-val">1.5%</span>
+          </div>
+        </div>
+
+        <div class="bar-group">
+          <div class="bar-header"><strong>Binary Size</strong><span>Lower is better</span></div>
+          <div class="bar-row">
+            <span>rotel-collector</span>
+            <div class="bar-track"><div class="bar-fill-rust" style="width: 17.9%"></div></div>
+            <span class="bar-val">5.2 MB</span>
+          </div>
+          <div class="bar-row">
+            <span>otelcol-custom</span>
+            <div class="bar-track"><div class="bar-fill-go" style="width: 100%"></div></div>
+            <span class="bar-val">29.0 MB</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <table>
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th>otelcol-custom (Go)</th>
+              <th>rotel-collector (Rust)</th>
+              <th>Improvement</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Cgroup Memory</td>
+              <td>52.7 MiB</td>
+              <td>13.9 MiB (3.3 MiB idle)</td>
+              <td class="win">3.8× less RAM</td>
+            </tr>
+            <tr>
+              <td>Peak Memory</td>
+              <td>75.2 MiB</td>
+              <td>15.6 MiB</td>
+              <td class="win">4.8× lower peak</td>
+            </tr>
+            <tr>
+              <td>RSS / % of 512 MiB VM</td>
+              <td>51.9 MiB (~10.4%)</td>
+              <td>14.7 MiB (2.8%)</td>
+              <td class="win">3.5× less RSS</td>
+            </tr>
+            <tr>
+              <td>Virtual Memory (VSZ)</td>
+              <td>1,357 MiB</td>
+              <td>144 MiB</td>
+              <td class="win">9.4× smaller</td>
+            </tr>
+            <tr>
+              <td>CPU Usage</td>
+              <td>~1.5% (1h 3m 55s / 3 days)</td>
+              <td>0.5% (3.22s / 10m 14s)</td>
+              <td class="win">3× less CPU</td>
+            </tr>
+            <tr>
+              <td>OS Threads / Tasks</td>
+              <td>9</td>
+              <td>3</td>
+              <td class="win">3× fewer</td>
+            </tr>
+            <tr>
+              <td>Binary / .deb Package</td>
+              <td>29 MB binary</td>
+              <td>5.2 MB binary / 1.2 MB .deb</td>
+              <td class="win">5.5× smaller</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section>
+      <h2>How It Stays Small</h2>
+      <p class="section-lead">
+        No generic plugin registry, no traces or logs pipelines, and no OpenTelemetry SDK runtime bloat —
+        just compiled OTLP protobuf definitions, direct Prometheus text rendering, and bounded memory.
+      </p>
+
+      <div class="pipeline">
+        <div class="pipe-step">
+          <div class="pipe-num">1 · INGEST</div>
+          <h3>OTLP gRPC &amp; HTTP</h3>
+          <p>
+            Listens on <code>:4317</code> (gRPC via <code>tonic</code>) and <code>:4318</code> (HTTP
+            <code>POST /v1/metrics</code> supporting both <code>application/x-protobuf</code> and
+            <code>application/json</code>, with gzip).
+          </p>
+        </div>
+        <div class="pipe-step">
+          <div class="pipe-num">2 · NORMALIZE</div>
+          <h3>Bounded Metric Store</h3>
+          <p>
+            Converts OTel metric names, units, gauges, sums, and histograms to Prometheus conventions
+            with <code>resource_to_telemetry</code> label promotion, capped by <code>--max-series</code>
+            and reaped via <code>--stale-after</code>.
+          </p>
+        </div>
+        <div class="pipe-step">
+          <div class="pipe-num">3 · EXPOSE</div>
+          <h3>Prometheus Scrape</h3>
+          <p>
+            Serves Prometheus text exposition format on <code>:8889/metrics</code> (plus <code>/healthz</code>)
+            with zero YAML config required and clean <code>SIGINT</code>/<code>SIGTERM</code> shutdown.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Quick Start</h2>
+      <div class="two-col">
+        <div class="card">
+          <h3>Install via .deb (Debian / Ubuntu)</h3>
+          <pre>curl -LO https://github.com/ehlerst/rotel-collector/releases/latest/download/rotel-collector_0.1.1_amd64.deb
+sudo dpkg -i rotel-collector_0.1.1_amd64.deb
+sudo systemctl enable --now rotel-collector</pre>
+          <p class="note">Also published for <code>arm64</code>, <code>armv7-armhf</code>, <code>armv6-armhf</code>, plus <code>.rpm</code> and <code>.tar.gz</code>.</p>
+        </div>
+        <div class="card">
+          <h3>CLI Flags</h3>
+          <pre>rotel-collector \
+  --grpc-listen 0.0.0.0:4317 \
+  --http-listen 0.0.0.0:4318 \
+  --prom-listen 0.0.0.0:8889 \
+  --stale-after 300 \
+  --max-series 100000</pre>
+          <p class="note">Defaults match standard OTLP + Prometheus collector ports with zero config files.</p>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>rotel-collector · Licensed under Apache-2.0</span>
+      <span><a href="https://github.com/ehlerst/rotel-collector">github.com/ehlerst/rotel-collector</a></span>
+    </footer>
+  </div>
+</body>
+</html>
