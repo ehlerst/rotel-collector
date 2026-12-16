@@ -49,6 +49,37 @@ replacement.
 
 See [SPEC.md](SPEC.md) for the full normalization spec.
 
+## Docker
+
+A slim multi-arch (`linux/amd64`, `linux/arm64`) image is published to
+Docker Hub as `ehlers320/rotel-collector` on every `v*` tag (distroless
+base, prebuilt stripped binary, ~20 MB, runs as nonroot UID 65532):
+
+```bash
+# Pull and run
+podman run -d --name rotel-collector \
+  -p 4317:4317 \
+  -p 4318:4318 \
+  -p 8889:8889 \
+  ehlers320/rotel-collector:latest
+
+# Point your OTLP exporters at this host:
+#   OTLP/gRPC  : 4317
+#   OTLP/HTTP  : 4318   (POST /v1/metrics)
+# Scrape the Prometheus endpoint:
+#   8889/metrics
+```
+
+To build the image locally, the build context must contain the prebuilt
+binaries assembled by the `docker` job in `.github/workflows/release.yml`
+(`docker-ctx/Dockerfile`, `docker-ctx/amd64/rotel-collector`,
+`docker-ctx/arm64/rotel-collector`), then:
+
+```bash
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -t ehlers320/rotel-collector:latest docker-ctx/
+```
+
 ## Systemd
 
 ```bash
