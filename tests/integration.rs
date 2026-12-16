@@ -295,8 +295,8 @@ async fn http_otlp_wrong_content_type() {
     let client = reqwest::Client::new();
     let resp = client
         .post(format!("http://{addr}/v1/metrics"))
-        .header("content-type", "application/json")
-        .body("{}")
+        .header("content-type", "text/plain")
+        .body("hello")
         .send()
         .await
         .unwrap();
@@ -364,6 +364,380 @@ async fn http_otlp_gzip_body() {
     assert!(
         body.contains("gzip_test"),
         "gzip metric not found in:\n{body}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// HTTP OTLP JSON integration tests
+// ---------------------------------------------------------------------------
+
+/// Build a helper that starts HTTP OTLP + /metrics servers together.
+async fn start_http_and_metrics(store: Arc<MetricStore>) -> (SocketAddr, SocketAddr) {
+    let http_addr = find_available_addr();
+    let metrics_addr = find_available_addr();
+
+    let otlp_store = Arc::clone(&store);
+    let otlp_router = axum::Router::new().route(
+        "/v1/metrics",
+        axum::routing::post(
+            move |headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+                rotel_collector::http_otlp::otlp_metrics_handler(
+                    Arc::clone(&otlp_store),
+                    headers,
+                    body,
+                )
+            },
+        ),
+    );
+    let http_listener = tokio::net::TcpListener::bind(http_addr).await.unwrap();
+    let http_server = axum::serve(http_listener, otlp_router.into_make_service());
+
+    let metrics_store = Arc::clone(&store);
+    let metrics_router = axum::Router::new().route(
+        "/metrics",
+        axum::routing::get(move || {
+            let store = Arc::clone(&metrics_store);
+            async move { store.render_metrics() }
+        }),
+    );
+    let metrics_listener = tokio::net::TcpListener::bind(metrics_addr).await.unwrap();
+    let metrics_server = axum::serve(metrics_listener, metrics_router.into_make_service());
+
+    tokio::spawn(async move { http_server.await.unwrap() });
+    tokio::spawn(async move { metrics_server.await.unwrap() });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    (http_addr, metrics_addr)
+}
+
+/// Proxmox-style JSON payload with resource attributes, gauge + sum metrics.
+fn proxmox_style_json() -> serde_json::Value {
+    serde_json::json!({
+        "resourceMetrics": [{
+            "resource": {
+                "attributes": [
+                    {"key": "service.name", "value": {"stringValue": "proxmox-ve"}},
+                    {"key": "host.name", "value": {"stringValue": "pve01"}},
+                    {"key": "service.instance.id", "value": {"stringValue": "pve01:8006"}}
+                ]
+            },
+            "scopeMetrics": [{
+                "scope": {
+                    "name": "pvestatd",
+                    "version": "8.4.0"
+                },
+                "metrics": [
+                    {
+                        "name": "system.cpu.utilization",
+                        "description": "CPU utilization",
+                        "unit": "1",
+                        "gauge": {
+                            "dataPoints": [{
+                                "attributes": [
+                                    {"key": "cpu", "value": {"stringValue": "total"}}
+                                ],
+                                "timeUnixNano": "1734307200000000000",
+                                "asDouble": 0.42
+                            }]
+                        }
+                    },
+                    {
+                        "name": "system.memory.usage",
+                        "description": "Memory usage",
+                        "unit": "By",
+                        "sum": {
+                            "dataPoints": [{
+                                "attributes": [
+                                    {"key": "state", "value": {"stringValue": "used"}}
+                                ],
+                                "timeUnixNano": "1734307200000000000",
+                                "asInt": "8589934592"
+                            }],
+                            "aggregationTemporality": 1,
+                            "isMonotonic": false
+                        }
+                    },
+                    {
+                        "name": "network.io",
+                        "description": "Network I/O",
+                        "unit": "By",
+                        "sum": {
+                            "dataPoints": [{
+                                "attributes": [
+                                    {"key": "device", "value": {"stringValue": "vmbr0"}},
+                                    {"key": "direction", "value": {"stringValue": "transmit"}}
+                                ],
+                                "timeUnixNano": "1734307200000000000",
+                                "asInt": "1048576"
+                            }],
+                            "aggregationTemporality": 1,
+                            "isMonotonic": true
+                        }
+                    }
+                ]
+            }]
+        }]
+    })
+}
+
+#[tokio::test]
+async fn http_otlp_json_uncompressed() {
+    let store = Arc::new(MetricStore::new(StoreConfig {
+        max_series: 1000,
+        stale_after_secs: 3600,
+    }));
+
+    let (http_addr, metrics_addr) = start_http_and_metrics(Arc::clone(&store)).await;
+
+    let payload = proxmox_style_json();
+    let body_bytes = serde_json::to_vec(&payload).unwrap();
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("http://{http_addr}/v1/metrics"))
+        .header("content-type", "application/json")
+        .body(body_bytes)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 200);
+    assert!(
+        resp.headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("application/json")
+    );
+
+    // Scrape /metrics
+    let metrics_resp = reqwest::get(format!("http://{metrics_addr}/metrics"))
+        .await
+        .unwrap();
+    let body = metrics_resp.text().await.unwrap();
+
+    // Gauge metric
+    assert!(
+        body.contains("system_cpu_utilization_ratio"),
+        "missing gauge:\n{body}"
+    );
+    assert!(body.contains("0.42"), "missing gauge value:\n{body}");
+    assert!(body.contains("cpu=\"total\""), "missing cpu label:\n{body}");
+
+    // Non-monotonic sum (memory usage in bytes)
+    assert!(
+        body.contains("system_memory_usage_bytes"),
+        "missing memory metric:\n{body}"
+    );
+    assert!(body.contains("8589934592"), "missing memory value:\n{body}");
+    assert!(
+        body.contains("state=\"used\""),
+        "missing state label:\n{body}"
+    );
+
+    // Monotonic sum (network I/O)
+    assert!(
+        body.contains("network_io_bytes_total"),
+        "missing network metric:\n{body}"
+    );
+    assert!(body.contains("1048576"), "missing network value:\n{body}");
+
+    // Resource labels
+    assert!(
+        body.contains("service_name=\"proxmox-ve\""),
+        "missing service_name label:\n{body}"
+    );
+    assert!(
+        body.contains("host_name=\"pve01\""),
+        "missing host_name label:\n{body}"
+    );
+
+    // Scope labels
+    assert!(
+        body.contains("otel_scope_name=\"pvestatd\""),
+        "missing scope name:\n{body}"
+    );
+    assert!(
+        body.contains("otel_scope_version=\"8.4.0\""),
+        "missing scope version:\n{body}"
+    );
+
+    // HELP and TYPE lines
+    assert!(body.contains("# HELP "), "missing HELP line:\n{body}");
+    assert!(body.contains("# TYPE "), "missing TYPE line:\n{body}");
+}
+
+#[tokio::test]
+async fn http_otlp_json_gzip() {
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use std::io::Write;
+
+    let store = Arc::new(MetricStore::new(StoreConfig {
+        max_series: 1000,
+        stale_after_secs: 3600,
+    }));
+
+    let addr = start_http_server(Arc::clone(&store)).await;
+
+    let payload = serde_json::json!({
+        "resourceMetrics": [{
+            "resource": {
+                "attributes": [
+                    {"key": "service.name", "value": {"stringValue": "gzip-test"}}
+                ]
+            },
+            "scopeMetrics": [{
+                "metrics": [{
+                    "name": "gzip.json.test",
+                    "description": "Gzip JSON test metric",
+                    "unit": "",
+                    "gauge": {
+                        "dataPoints": [{
+                            "timeUnixNano": "1000000000",
+                            "asDouble": 123.45
+                        }]
+                    }
+                }]
+            }]
+        }]
+    });
+
+    let json_bytes = serde_json::to_vec(&payload).unwrap();
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&json_bytes).unwrap();
+    let gzip_bytes = encoder.finish().unwrap();
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("http://{addr}/v1/metrics"))
+        .header("content-type", "application/json")
+        .header("content-encoding", "gzip")
+        .body(gzip_bytes)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 200);
+    assert!(
+        resp.headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("application/json")
+    );
+
+    // Verify the metric was ingested
+    let body = store.render_metrics();
+    assert!(
+        body.contains("gzip_json_test"),
+        "gzip JSON metric not found in:\n{body}"
+    );
+    assert!(
+        body.contains("123.45"),
+        "gzip JSON value not found in:\n{body}"
+    );
+}
+
+#[tokio::test]
+async fn http_otlp_json_content_type_with_charset() {
+    let store = Arc::new(MetricStore::new(StoreConfig {
+        max_series: 1000,
+        stale_after_secs: 3600,
+    }));
+
+    let (http_addr, metrics_addr) = start_http_and_metrics(Arc::clone(&store)).await;
+
+    let payload = serde_json::json!({
+        "resourceMetrics": [{
+            "resource": {},
+            "scopeMetrics": [{
+                "metrics": [{
+                    "name": "charset.test",
+                    "gauge": {
+                        "dataPoints": [{
+                            "timeUnixNano": "1000000000",
+                            "asDouble": 99.0
+                        }]
+                    }
+                }]
+            }]
+        }]
+    });
+
+    let body_bytes = serde_json::to_vec(&payload).unwrap();
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("http://{http_addr}/v1/metrics"))
+        .header("content-type", "application/json; charset=utf-8")
+        .body(body_bytes)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 200);
+
+    let metrics_resp = reqwest::get(format!("http://{metrics_addr}/metrics"))
+        .await
+        .unwrap();
+    let body = metrics_resp.text().await.unwrap();
+    assert!(
+        body.contains("charset_test"),
+        "charset test metric not found:\n{body}"
+    );
+}
+
+#[tokio::test]
+async fn http_otlp_json_invalid_body() {
+    let store = Arc::new(MetricStore::new(StoreConfig::default()));
+    let addr = start_http_server(store).await;
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("http://{addr}/v1/metrics"))
+        .header("content-type", "application/json")
+        .body("not valid json")
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 400);
+}
+
+#[tokio::test]
+async fn http_otlp_json_protobuf_content_type_with_charset() {
+    let store = Arc::new(MetricStore::new(StoreConfig {
+        max_series: 1000,
+        stale_after_secs: 3600,
+    }));
+
+    let (http_addr, metrics_addr) = start_http_and_metrics(Arc::clone(&store)).await;
+
+    let req = make_request(vec![make_gauge_metric("proto.charset.test", 77.0, &[])]);
+    let mut body_bytes = Vec::with_capacity(req.encoded_len());
+    req.encode(&mut body_bytes).unwrap();
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .post(format!("http://{http_addr}/v1/metrics"))
+        .header("content-type", "application/x-protobuf; charset=utf-8")
+        .body(body_bytes)
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), 200);
+
+    let metrics_resp = reqwest::get(format!("http://{metrics_addr}/metrics"))
+        .await
+        .unwrap();
+    let body = metrics_resp.text().await.unwrap();
+    assert!(
+        body.contains("proto_charset_test"),
+        "protobuf charset test metric not found:\n{body}"
     );
 }
 
