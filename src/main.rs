@@ -2,6 +2,7 @@ use axum::Router;
 use clap::Parser;
 use rotel_collector::grpc;
 use rotel_collector::http_otlp;
+use rotel_collector::prom_http;
 use rotel_collector::proto;
 use rotel_collector::store;
 use std::net::SocketAddr;
@@ -12,23 +13,23 @@ use tonic::transport::Server;
 #[derive(Parser, Debug)]
 #[command(name = "rotel-collector")]
 struct Args {
-    /// gRPC OTLP listen address (default: 0.0.0.0:4317).
+    /// gRPC OTLP listen address.
     #[arg(long, default_value = "0.0.0.0:4317")]
     grpc_listen: SocketAddr,
 
-    /// HTTP OTLP listen address (default: 0.0.0.0:4318).
+    /// HTTP OTLP listen address.
     #[arg(long, default_value = "0.0.0.0:4318")]
     http_listen: SocketAddr,
 
-    /// Prometheus /metrics listen address (default: 0.0.0.0:8889).
+    /// Prometheus /metrics and /healthz listen address.
     #[arg(long, default_value = "0.0.0.0:8889")]
-    metrics_listen: SocketAddr,
+    prom_listen: SocketAddr,
 
     /// Staleness TTL in seconds (default: 300 = 5 min).
     #[arg(long, default_value = "300")]
-    stale_after_secs: u64,
+    stale_after: u64,
 
-    /// Maximum number of active time series (default: 100000).
+    /// Maximum number of active time series.
     #[arg(long, default_value = "100000")]
     max_series: usize,
 }
@@ -41,8 +42,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let store = Arc::new(store::MetricStore::new(store::StoreConfig {
         max_series: args.max_series,
-        stale_after_secs: args.stale_after_secs,
+        stale_after_secs: args.stale_after,
     }));
+
+    // --- Background staleness reaper ---
+    let _reaper = store.start_reaper();
 
     // --- gRPC OTLP server ---
     let grpc_svc = grpc::GrpcMetricsService::new(Arc::clone(&store));
@@ -69,22 +73,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     tracing::info!("OTLP HTTP server listening on {}", http_addr);
 
-    // --- Prometheus /metrics server ---
-    let metrics_store = Arc::clone(&store);
-    let metrics_router = Router::new().route(
-        "/metrics",
-        axum::routing::get(move || {
-            let store = Arc::clone(&metrics_store);
-            async move { store.render_metrics() }
-        }),
+    // --- Prometheus /metrics + /healthz server ---
+    let prom_router = prom_http::prom_router(Arc::clone(&store));
+    let prom_addr = args.prom_listen;
+    let prom_server = axum::serve(
+        tokio::net::TcpListener::bind(prom_addr).await?,
+        prom_router.into_make_service(),
     );
-    let metrics_addr = args.metrics_listen;
-    let metrics_server = axum::serve(
-        tokio::net::TcpListener::bind(metrics_addr).await?,
-        metrics_router.into_make_service(),
-    );
-    tracing::info!("Prometheus /metrics server listening on {}", metrics_addr);
+    tracing::info!("Prometheus /metrics server listening on {}", prom_addr);
 
+    // --- Graceful shutdown ---
     tokio::select! {
         res = grpc_server => {
             tracing::error!("gRPC server exited: {:?}", res);
@@ -92,13 +90,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         res = http_server => {
             tracing::error!("HTTP OTLP server exited: {:?}", res);
         }
-        res = metrics_server => {
-            tracing::error!("Metrics HTTP server exited: {:?}", res);
+        res = prom_server => {
+            tracing::error!("Prometheus server exited: {:?}", res);
         }
-        _ = tokio::signal::ctrl_c() => {
-            tracing::info!("Shutting down");
+        _ = shutdown_signal() => {
+            tracing::info!("Shutdown signal received, draining...");
         }
     }
 
     Ok(())
+}
+
+/// Wait for SIGINT or SIGTERM, then return.
+async fn shutdown_signal() {
+    tokio::signal::ctrl_c()
+        .await
+        .expect("failed to install Ctrl+C handler");
+    tracing::info!("SIGINT received");
 }

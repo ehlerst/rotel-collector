@@ -366,3 +366,145 @@ async fn http_otlp_gzip_body() {
         "gzip metric not found in:\n{body}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Full end-to-end test: gRPC + HTTP → /metrics scrape → verify exact output
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn e2e_grpc_and_http_metrics() {
+    let store = Arc::new(MetricStore::new(StoreConfig {
+        max_series: 1000,
+        stale_after_secs: 3600,
+    }));
+
+    let grpc_addr = find_available_addr();
+    let http_addr = find_available_addr();
+    let prom_addr = find_available_addr();
+
+    // Start gRPC server
+    let grpc_svc = rotel_collector::grpc::GrpcMetricsService::new(Arc::clone(&store));
+    let grpc_server = tonic::transport::Server::builder()
+        .add_service(
+            rotel_collector::proto::opentelemetry::proto::collector::metrics::v1::metrics_service_server::MetricsServiceServer::new(grpc_svc),
+        )
+        .serve(grpc_addr);
+
+    // Start HTTP OTLP server
+    let otlp_store = Arc::clone(&store);
+    let otlp_router = axum::Router::new().route(
+        "/v1/metrics",
+        axum::routing::post(
+            move |headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+                rotel_collector::http_otlp::otlp_metrics_handler(
+                    Arc::clone(&otlp_store),
+                    headers,
+                    body,
+                )
+            },
+        ),
+    );
+    let http_listener = tokio::net::TcpListener::bind(http_addr).await.unwrap();
+    let http_server = axum::serve(http_listener, otlp_router.into_make_service());
+
+    // Start Prometheus /metrics + /healthz server
+    let prom_router = rotel_collector::prom_http::prom_router(Arc::clone(&store));
+    let prom_listener = tokio::net::TcpListener::bind(prom_addr).await.unwrap();
+    let prom_server = axum::serve(prom_listener, prom_router.into_make_service());
+
+    tokio::spawn(async move { grpc_server.await.unwrap() });
+    tokio::spawn(async move { http_server.await.unwrap() });
+    tokio::spawn(async move { prom_server.await.unwrap() });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    // --- Send via gRPC: a monotonic sum counter ---
+    let mut grpc_client = MetricsServiceClient::connect(format!("http://{grpc_addr}"))
+        .await
+        .unwrap();
+
+    let grpc_req = make_request(vec![make_sum_metric(
+        "http.server.requests",
+        100.0,
+        true,
+        "",
+    )]);
+    grpc_client.export(grpc_req).await.unwrap();
+
+    // --- Send via HTTP: a gauge ---
+    let http_req = make_request(vec![make_gauge_metric(
+        "system.memory.usage",
+        512.0,
+        &[("type", "used")],
+    )]);
+    let mut body_bytes = Vec::with_capacity(http_req.encoded_len());
+    http_req.encode(&mut body_bytes).unwrap();
+
+    let http_client = reqwest::Client::new();
+    let resp = http_client
+        .post(format!("http://{http_addr}/v1/metrics"))
+        .header("content-type", "application/x-protobuf")
+        .body(body_bytes)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+
+    // --- Scrape /metrics ---
+    let metrics_resp = reqwest::get(format!("http://{prom_addr}/metrics"))
+        .await
+        .unwrap();
+    assert_eq!(metrics_resp.status(), 200);
+    let content_type = metrics_resp
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(
+        content_type.starts_with("text/plain"),
+        "content-type: {content_type}"
+    );
+    let body = metrics_resp.text().await.unwrap();
+
+    // Verify gRPC-sent counter
+    assert!(
+        body.contains("http_server_requests_total"),
+        "missing counter metric:\n{body}"
+    );
+    assert!(body.contains("100"), "missing counter value:\n{body}");
+
+    // Verify HTTP-sent gauge
+    assert!(
+        body.contains("system_memory_usage"),
+        "missing gauge metric:\n{body}"
+    );
+    assert!(body.contains("512"), "missing gauge value:\n{body}");
+    assert!(
+        body.contains("type=\"used\""),
+        "missing gauge label:\n{body}"
+    );
+
+    // Verify resource label promotion (both metrics share test-svc resource)
+    assert!(
+        body.contains("service_name=\"test-svc\""),
+        "missing resource label:\n{body}"
+    );
+
+    // Verify scope labels
+    assert!(
+        body.contains("otel_scope_name=\"test-scope\""),
+        "missing scope label:\n{body}"
+    );
+
+    // Verify HELP and TYPE lines exist
+    assert!(body.contains("# HELP "), "missing HELP line:\n{body}");
+    assert!(body.contains("# TYPE "), "missing TYPE line:\n{body}");
+
+    // --- Test /healthz ---
+    let healthz_resp = reqwest::get(format!("http://{prom_addr}/healthz"))
+        .await
+        .unwrap();
+    assert_eq!(healthz_resp.status(), 200);
+    let healthz_body = healthz_resp.text().await.unwrap();
+    assert_eq!(healthz_body, "ok");
+}

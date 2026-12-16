@@ -13,7 +13,7 @@
 use crate::normalize::{self, PROMOTED_RESOURCE_ATTRS};
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 // ---------------------------------------------------------------------------
@@ -328,6 +328,41 @@ impl MetricStore {
     pub fn series_count(&self) -> usize {
         let inner = self.inner.read().unwrap();
         inner.series.len()
+    }
+
+    /// Evict all stale series (those not updated within the configured TTL).
+    pub fn evict_stale(&self) {
+        let mut inner = self.inner.write().unwrap();
+        let now = Instant::now();
+        let stale_dur = std::time::Duration::from_secs(inner.config.stale_after_secs);
+        inner
+            .series
+            .retain(|_k, v| now.duration_since(v.last_updated) < stale_dur);
+    }
+
+    /// Spawn a background task that periodically evicts stale series.
+    /// Returns a handle that aborts on drop.
+    pub fn start_reaper(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let store = Arc::clone(self);
+        let interval_secs = {
+            let inner = self.inner.read().unwrap();
+            // Run reaper at half the staleness TTL, minimum 10 seconds
+            (inner.config.stale_after_secs / 2).max(10)
+        };
+
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
+            // Skip the immediate first tick
+            interval.tick().await;
+            loop {
+                interval.tick().await;
+                store.evict_stale();
+                tracing::debug!(
+                    "staleness reaper ran, {} series active",
+                    store.series_count()
+                );
+            }
+        })
     }
 
     // --- internal helpers ---
