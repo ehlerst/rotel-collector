@@ -5,8 +5,7 @@ on:
     tags: ['v*']
 
 env:
-  CARGO: ~/.cargo/bin/cargo
-  PROTOC: ~/.local/bin/protoc
+  CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
 
 jobs:
   package:
@@ -50,7 +49,7 @@ jobs:
           key: ${{ runner.os }}-release-${{ matrix.target }}-${{ hashFiles('Cargo.lock') }}
 
       - name: Build release
-        run: $CARGO build --release --target ${{ matrix.target }}
+        run: cargo build --release --target ${{ matrix.target }}
 
       - name: Package .tar.gz
         run: |
