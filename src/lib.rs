@@ -5,6 +5,7 @@ pub mod grpc;
 pub mod http_otlp;
 pub mod ingest;
 pub mod normalize;
+pub mod prom_http;
 pub mod proto;
 pub mod store;
 
