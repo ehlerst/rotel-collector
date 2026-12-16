@@ -1,0 +1,17 @@
+[package]
+name = "rotel-collector"
+version = "0.1.0"
+edition = "2024"
+description = "Minimal Rust OTLP metrics collector → Prometheus /metrics exporter"
+
+[dependencies]
+tonic = { version = "0.13", features = ["transport"] }
+prost = "0.13"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
+clap = { version = "4", features = ["derive"] }
+axum = "0.8"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+
+[build-dependencies]
+tonic-build = "0.13"
