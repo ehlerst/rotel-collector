@@ -58,12 +58,15 @@ jobs:
 
       - name: Package .deb
         run: |
+          VERSION="${{ github.ref_name }}"
+          VERSION="${VERSION#v}"
           mkdir -p pkg/DEBIAN pkg/usr/bin pkg/lib/systemd/system
           cp target/${{ matrix.target }}/release/rotel-collector pkg/usr/bin/
+          chmod 0755 pkg/usr/bin/rotel-collector
           cp systemd/rotel-collector.service pkg/lib/systemd/system/
           cat > pkg/DEBIAN/control <<EOF
           Package: rotel-collector
-          Version: ${{ github.ref_name }}
+          Version: ${VERSION}
           Architecture: ${{ matrix.target == 'x86_64-unknown-linux-gnu' && 'amd64' || 'arm64' }}
           Maintainer: rotel-collector
           Description: Minimal OTLP metrics collector -> Prometheus /metrics exporter

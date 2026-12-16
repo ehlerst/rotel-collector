@@ -17,7 +17,6 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/var/lib/rotel-collector
 ReadOnlyPaths=/
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
@@ -36,8 +35,7 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 
 # User
-User=rotel-collector
-Group=rotel-collector
+DynamicUser=yes
 
 # Resource limits
 LimitNOFILE=65536
