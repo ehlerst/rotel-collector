@@ -4,14 +4,26 @@ version = "0.1.0"
 edition = "2024"
 description = "Minimal Rust OTLP metrics collector → Prometheus /metrics exporter"
 
+[lib]
+name = "rotel_collector"
+path = "src/lib.rs"
+
 [dependencies]
 tonic = { version = "0.13", features = ["transport"] }
 prost = "0.13"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 clap = { version = "4", features = ["derive"] }
 axum = "0.8"
+http-body-util = "0.1"
+flate2 = "1"
 tracing = "0.1"
 tracing-subscriber = "0.3"
+
+[dev-dependencies]
+tower = "0.5"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 
 [build-dependencies]
 tonic-build = "0.13"

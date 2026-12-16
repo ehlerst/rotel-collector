@@ -1,13 +1,12 @@
-use axum::{Router, routing::get};
+use axum::Router;
 use clap::Parser;
+use rotel_collector::grpc;
+use rotel_collector::http_otlp;
+use rotel_collector::proto;
+use rotel_collector::store;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tonic::transport::Server;
-
-mod metrics_service;
-mod normalize;
-mod proto;
-mod store;
 
 /// rotel-collector — minimal OTLP metrics collector → Prometheus /metrics exporter.
 #[derive(Parser, Debug)]
@@ -45,37 +44,53 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         stale_after_secs: args.stale_after_secs,
     }));
 
-    let store_for_handler = Arc::clone(&store);
-    let metrics_router = Router::new().route(
-        "/metrics",
-        get(move || {
-            let store = Arc::clone(&store_for_handler);
-            async move { metrics_handler(store).await }
-        }),
-    );
-
+    // --- gRPC OTLP server ---
+    let grpc_svc = grpc::GrpcMetricsService::new(Arc::clone(&store));
     let grpc_addr = args.grpc_listen;
-    let metrics_addr = args.metrics_listen;
-
-    let metrics_svc = metrics_service::MetricsServiceImpl::new(Arc::clone(&store));
-
-    tracing::info!("OTLP gRPC server listening on {}", grpc_addr);
-    tracing::info!("Prometheus /metrics server listening on {}", metrics_addr);
-
     let grpc_server = Server::builder()
         .add_service(
-            proto::opentelemetry::proto::collector::metrics::v1::metrics_service_server::MetricsServiceServer::new(metrics_svc),
+            proto::opentelemetry::proto::collector::metrics::v1::metrics_service_server::MetricsServiceServer::new(grpc_svc),
         )
         .serve(grpc_addr);
+    tracing::info!("OTLP gRPC server listening on {}", grpc_addr);
 
+    // --- HTTP OTLP server ---
+    let http_store = Arc::clone(&store);
+    let otlp_router = Router::new().route(
+        "/v1/metrics",
+        axum::routing::post(|headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+            http_otlp::otlp_metrics_handler(http_store, headers, body)
+        }),
+    );
+    let http_addr = args.http_listen;
+    let http_server = axum::serve(
+        tokio::net::TcpListener::bind(http_addr).await?,
+        otlp_router.into_make_service(),
+    );
+    tracing::info!("OTLP HTTP server listening on {}", http_addr);
+
+    // --- Prometheus /metrics server ---
+    let metrics_store = Arc::clone(&store);
+    let metrics_router = Router::new().route(
+        "/metrics",
+        axum::routing::get(move || {
+            let store = Arc::clone(&metrics_store);
+            async move { store.render_metrics() }
+        }),
+    );
+    let metrics_addr = args.metrics_listen;
     let metrics_server = axum::serve(
         tokio::net::TcpListener::bind(metrics_addr).await?,
         metrics_router.into_make_service(),
     );
+    tracing::info!("Prometheus /metrics server listening on {}", metrics_addr);
 
     tokio::select! {
         res = grpc_server => {
             tracing::error!("gRPC server exited: {:?}", res);
+        }
+        res = http_server => {
+            tracing::error!("HTTP OTLP server exited: {:?}", res);
         }
         res = metrics_server => {
             tracing::error!("Metrics HTTP server exited: {:?}", res);
@@ -86,8 +101,4 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
-}
-
-async fn metrics_handler(store: Arc<store::MetricStore>) -> String {
-    store.render_metrics()
 }
