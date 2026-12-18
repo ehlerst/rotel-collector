@@ -1,5 +1,6 @@
 use axum::Router;
 use clap::Parser;
+use rotel_collector::batcher::IngestBatcher;
 use rotel_collector::config;
 use rotel_collector::grpc;
 use rotel_collector::http_otlp;
@@ -70,6 +71,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         prom_listen: args.prom_listen,
         stale_after: args.stale_after,
         max_series: args.max_series,
+        flush_interval: None,
         aggregate_rules: args.aggregate_rules,
     })?;
 
@@ -80,11 +82,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let rules = Arc::new(resolved.aggregate_rules);
 
+    // --- Ingest batcher (buffers OTLP requests when flush_interval > 0) ---
+    let batcher = Arc::new(IngestBatcher::new(
+        Arc::clone(&store),
+        Arc::clone(&rules),
+        resolved.flush_interval,
+    ));
+
     // --- Background staleness reaper ---
     let _reaper = store.start_reaper();
 
+    // --- Background ingest flusher (only when buffering is enabled) ---
+    let _flusher = batcher.start_flusher();
+
     // --- gRPC OTLP server ---
-    let grpc_svc = grpc::GrpcMetricsService::new(Arc::clone(&store), Arc::clone(&rules));
+    let grpc_svc = grpc::GrpcMetricsService::new(Arc::clone(&batcher));
     let grpc_addr = resolved.grpc_listen;
     let grpc_server = Server::builder()
         .add_service(
@@ -94,13 +106,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("OTLP gRPC server listening on {}", grpc_addr);
 
     // --- HTTP OTLP server ---
-    let http_store = Arc::clone(&store);
-    let http_rules = Arc::clone(&rules);
+    let http_batcher = Arc::clone(&batcher);
     let otlp_router = Router::new().route(
         "/v1/metrics",
-        axum::routing::post(|headers: axum::http::HeaderMap, body: axum::body::Bytes| {
-            http_otlp::otlp_metrics_handler(http_store, http_rules, headers, body)
-        }),
+        axum::routing::post(
+            move |headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+                let batcher = Arc::clone(&http_batcher);
+                http_otlp::otlp_metrics_handler(batcher, headers, body)
+            },
+        ),
     );
     let http_addr = resolved.http_listen;
     let http_server = axum::serve(
@@ -133,6 +147,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tracing::info!("Shutdown signal received, draining...");
         }
     }
+
+    // Drain any buffered OTLP requests so no data is lost on shutdown.
+    batcher.flush().await;
 
     Ok(())
 }

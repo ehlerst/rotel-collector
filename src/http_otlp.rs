@@ -3,11 +3,10 @@
 //! Accepts both `application/x-protobuf` and `application/json` with optional
 //! parameters (e.g. `; charset=utf-8`) and optional `Content-Encoding: gzip`.
 
-use crate::ingest::{self, ingest_metrics};
+use crate::batcher::IngestBatcher;
 use crate::proto::opentelemetry::proto::collector::metrics::v1::{
     ExportMetricsServiceRequest, ExportMetricsServiceResponse,
 };
-use crate::store::MetricStore;
 use axum::{
     body::Bytes,
     http::{HeaderMap, StatusCode},
@@ -491,11 +490,11 @@ fn is_protobuf(content_type: &str) -> bool {
 // Handler
 // ---------------------------------------------------------------------------
 
-/// Handle POST /v1/metrics — decode protobuf or JSON body, ingest, return
-/// matching response format.
+/// Handle POST /v1/metrics — decode protobuf or JSON body, submit for
+/// ingestion (immediate or buffered depending on the batcher's flush
+/// interval), and return the matching response format.
 pub async fn otlp_metrics_handler(
-    store: Arc<MetricStore>,
-    rules: Arc<Vec<ingest::AggregateRule>>,
+    batcher: Arc<IngestBatcher>,
     headers: HeaderMap,
     body: Bytes,
 ) -> impl IntoResponse {
@@ -559,8 +558,9 @@ pub async fn otlp_metrics_handler(
         }
     };
 
-    // Ingest
-    ingest_metrics(&store, &req, &rules);
+    // Ingest (immediate when the flush interval is 0, otherwise buffered
+    // until the next periodic flush or explicit drain).
+    batcher.submit(req).await;
 
     // Build response
     if is_json_req {

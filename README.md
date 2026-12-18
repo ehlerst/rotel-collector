@@ -35,6 +35,13 @@ PROTOC=~/.local/bin/protoc cargo build --release
 | `--stale-after`   | `300`           | Staleness TTL in seconds     |
 | `--max-series`    | `100000`        | Max active time series       |
 
+### Ingest batching
+
+and pushed into the metric store once every 30 seconds by a background
+flusher (any requests still in the buffer are also drained on graceful
+with no buffering (the pre-0.3.0 behaviour). The buffer is bounded;
+when full, the oldest buffered request is dropped with a warning.
+
 ## OTel → Prometheus normalization
 
 Metric names follow the exact same rules as the OpenTelemetry Collector

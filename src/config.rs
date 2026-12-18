@@ -15,6 +15,9 @@ pub const DEFAULT_HTTP_LISTEN: &str = "0.0.0.0:4318";
 pub const DEFAULT_PROM_LISTEN: &str = "0.0.0.0:8889";
 pub const DEFAULT_STALE_AFTER: u64 = 300;
 pub const DEFAULT_MAX_SERIES: usize = 100_000;
+/// Default OTLP ingest batch flush interval in seconds. `0` means immediate
+/// ingest with no buffering.
+pub const DEFAULT_FLUSH_INTERVAL: u64 = 30;
 
 /// YAML configuration for rotel-collector. Every field is optional;
 /// missing fields fall back to built-in defaults. Unknown fields are
@@ -32,6 +35,9 @@ pub struct Config {
     pub stale_after: Option<u64>,
     /// Maximum number of active time series.
     pub max_series: Option<usize>,
+    /// OTLP ingest batch flush interval in seconds (`0` = immediate,
+    /// no buffering).
+    pub flush_interval: Option<u64>,
     /// Label-aggregation rules (string form or structured form).
     pub aggregate_rules: Option<Vec<AggregateRuleConfig>>,
 }
@@ -97,6 +103,10 @@ impl Config {
                 .max_series
                 .or(self.max_series)
                 .unwrap_or(DEFAULT_MAX_SERIES),
+            flush_interval: cli
+                .flush_interval
+                .or(self.flush_interval)
+                .unwrap_or(DEFAULT_FLUSH_INTERVAL),
             aggregate_rules,
         })
     }
@@ -110,6 +120,7 @@ pub struct CliOverrides {
     pub prom_listen: Option<SocketAddr>,
     pub stale_after: Option<u64>,
     pub max_series: Option<usize>,
+    pub flush_interval: Option<u64>,
     /// CLI `--aggregate-rule` values; appended after config-file rules.
     pub aggregate_rules: Vec<AggregateRule>,
 }
@@ -122,6 +133,8 @@ pub struct ResolvedConfig {
     pub prom_listen: SocketAddr,
     pub stale_after: u64,
     pub max_series: usize,
+    /// OTLP ingest batch flush interval in seconds (`0` = immediate).
+    pub flush_interval: u64,
     pub aggregate_rules: Vec<AggregateRule>,
 }
 
