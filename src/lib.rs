@@ -1,6 +1,7 @@
 //! rotel-collector library — re-exports for integration tests and potential
 //! library consumers.
 
+pub mod config;
 pub mod grpc;
 pub mod http_otlp;
 pub mod ingest;

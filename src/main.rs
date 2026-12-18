@@ -1,5 +1,6 @@
 use axum::Router;
 use clap::Parser;
+use rotel_collector::config;
 use rotel_collector::grpc;
 use rotel_collector::http_otlp;
 use rotel_collector::ingest::AggregateRule;
@@ -7,6 +8,7 @@ use rotel_collector::prom_http;
 use rotel_collector::proto;
 use rotel_collector::store;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use tonic::transport::Server;
 
@@ -14,27 +16,32 @@ use tonic::transport::Server;
 #[derive(Parser, Debug)]
 #[command(name = "rotel-collector")]
 struct Args {
-    /// gRPC OTLP listen address.
-    #[arg(long, default_value = "0.0.0.0:4317")]
-    grpc_listen: SocketAddr,
+    /// Path to a YAML config file (see README for the format).
+    #[arg(long)]
+    config: Option<PathBuf>,
 
-    /// HTTP OTLP listen address.
-    #[arg(long, default_value = "0.0.0.0:4318")]
-    http_listen: SocketAddr,
+    /// gRPC OTLP listen address (overrides the config file value).
+    #[arg(long)]
+    grpc_listen: Option<SocketAddr>,
 
-    /// Prometheus /metrics and /healthz listen address.
-    #[arg(long, default_value = "0.0.0.0:8889")]
-    prom_listen: SocketAddr,
+    /// HTTP OTLP listen address (overrides the config file value).
+    #[arg(long)]
+    http_listen: Option<SocketAddr>,
+
+    /// Prometheus /metrics and /healthz listen address (overrides the config file value).
+    #[arg(long)]
+    prom_listen: Option<SocketAddr>,
 
     /// Staleness TTL in seconds (default: 300 = 5 min).
-    #[arg(long, default_value = "300")]
-    stale_after: u64,
+    #[arg(long)]
+    stale_after: Option<u64>,
 
     /// Maximum number of active time series.
-    #[arg(long, default_value = "100000")]
-    max_series: usize,
+    #[arg(long)]
+    max_series: Option<usize>,
 
     /// Repeatable label-aggregation rule: prefix=<prefix>,drop=<label[;label]>,op=<sum|avg|min|max>.
+    /// Appended after config-file rules.
     #[arg(long = "aggregate-rule", value_parser = parse_aggregate_rule)]
     aggregate_rules: Vec<AggregateRule>,
 }
@@ -49,19 +56,36 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let args = Args::parse();
 
-    let store = Arc::new(store::MetricStore::new(store::StoreConfig {
+    // Precedence: CLI flag > config file > built-in default.
+    let file_config = match &args.config {
+        Some(path) => {
+            tracing::info!("Loading config file {}", path.display());
+            config::Config::from_file(path)?
+        }
+        None => config::Config::default(),
+    };
+    let resolved = file_config.resolve(&config::CliOverrides {
+        grpc_listen: args.grpc_listen,
+        http_listen: args.http_listen,
+        prom_listen: args.prom_listen,
+        stale_after: args.stale_after,
         max_series: args.max_series,
-        stale_after_secs: args.stale_after,
+        aggregate_rules: args.aggregate_rules,
+    })?;
+
+    let store = Arc::new(store::MetricStore::new(store::StoreConfig {
+        max_series: resolved.max_series,
+        stale_after_secs: resolved.stale_after,
     }));
 
-    let rules = Arc::new(args.aggregate_rules);
+    let rules = Arc::new(resolved.aggregate_rules);
 
     // --- Background staleness reaper ---
     let _reaper = store.start_reaper();
 
     // --- gRPC OTLP server ---
     let grpc_svc = grpc::GrpcMetricsService::new(Arc::clone(&store), Arc::clone(&rules));
-    let grpc_addr = args.grpc_listen;
+    let grpc_addr = resolved.grpc_listen;
     let grpc_server = Server::builder()
         .add_service(
             proto::opentelemetry::proto::collector::metrics::v1::metrics_service_server::MetricsServiceServer::new(grpc_svc),
@@ -78,7 +102,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             http_otlp::otlp_metrics_handler(http_store, http_rules, headers, body)
         }),
     );
-    let http_addr = args.http_listen;
+    let http_addr = resolved.http_listen;
     let http_server = axum::serve(
         tokio::net::TcpListener::bind(http_addr).await?,
         otlp_router.into_make_service(),
@@ -87,7 +111,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // --- Prometheus /metrics + /healthz server ---
     let prom_router = prom_http::prom_router(Arc::clone(&store));
-    let prom_addr = args.prom_listen;
+    let prom_addr = resolved.prom_listen;
     let prom_server = axum::serve(
         tokio::net::TcpListener::bind(prom_addr).await?,
         prom_router.into_make_service(),
