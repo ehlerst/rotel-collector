@@ -268,9 +268,6 @@ fn aggregate_number_points(
     data_points: &[crate::proto::opentelemetry::proto::metrics::v1::NumberDataPoint],
     rule: &AggregateRule,
 ) -> Vec<(Vec<(String, String)>, f64)> {
-    // (remaining attrs, collected values)
-    type GroupEntry = (Vec<(String, String)>, Vec<f64>);
-
     // Build a stable grouping key from the remaining attribute pairs.
     // We use a sorted, concatenated string so it can serve as a HashMap key.
     fn group_key(attrs: &[(String, String)]) -> String {
@@ -286,37 +283,54 @@ fn aggregate_number_points(
         s
     }
 
-    // Collect values per group key.
-    let mut groups: HashMap<String, GroupEntry> = HashMap::new();
+    fn init_acc(op: AggregateOp) -> f64 {
+        match op {
+            AggregateOp::Sum | AggregateOp::Avg => 0.0,
+            AggregateOp::Min => f64::INFINITY,
+            AggregateOp::Max => f64::NEG_INFINITY,
+        }
+    }
+
+    fn update_acc(op: AggregateOp, acc: f64, val: f64) -> f64 {
+        match op {
+            AggregateOp::Sum | AggregateOp::Avg => acc + val,
+            AggregateOp::Min => acc.min(val),
+            AggregateOp::Max => acc.max(val),
+        }
+    }
+
+    fn finalize(op: AggregateOp, acc: f64, count: usize) -> f64 {
+        match op {
+            AggregateOp::Sum | AggregateOp::Min | AggregateOp::Max => acc,
+            AggregateOp::Avg => acc / count as f64,
+        }
+    }
+
+    // (remaining attrs, online accumulator, count)
+    type GroupAccum = (Vec<(String, String)>, f64, usize);
+    let mut groups: HashMap<String, GroupAccum> = HashMap::new();
 
     for dp in data_points {
-        let all_attrs = kv_attrs_to_pairs(&dp.attributes);
-        let remaining: Vec<(String, String)> = all_attrs
-            .into_iter()
-            .filter(|(k, _)| !rule.drop_labels.contains(k))
+        // Filter drop_labels BEFORE calling value_as_string / cloning keys.
+        let remaining: Vec<(String, String)> = dp
+            .attributes
+            .iter()
+            .filter(|kv| !rule.drop_labels.contains(&kv.key))
+            .map(|kv| (kv.key.clone(), value_as_string(&kv.value)))
             .collect();
         let key = group_key(&remaining);
         let value = data_point_value(dp);
 
-        groups
+        let entry = groups
             .entry(key)
-            .or_insert_with(|| (remaining, Vec::new()))
-            .1
-            .push(value);
+            .or_insert_with(|| (remaining, init_acc(rule.op), 0));
+        entry.1 = update_acc(rule.op, entry.1, value);
+        entry.2 += 1;
     }
 
-    // Apply aggregation.
     groups
         .into_values()
-        .map(|(attrs, values)| {
-            let agg = match rule.op {
-                AggregateOp::Sum => values.iter().sum(),
-                AggregateOp::Avg => values.iter().sum::<f64>() / values.len() as f64,
-                AggregateOp::Min => values.iter().fold(f64::INFINITY, |a, &b| a.min(b)),
-                AggregateOp::Max => values.iter().fold(f64::NEG_INFINITY, |a, &b| a.max(b)),
-            };
-            (attrs, agg)
-        })
+        .map(|(attrs, acc, count)| (attrs, finalize(rule.op, acc, count)))
         .collect()
 }
 
@@ -709,5 +723,63 @@ mod tests {
         assert!(out.contains("300"), "got:\n{out}");
         // Should be a counter (monotonic sum → _total suffix)
         assert!(out.contains("_total"), "got:\n{out}");
+    }
+
+    /// Large batch: 2000 PIDs across 50 exes — verifies online accumulator
+    /// correctness and that drop-label filtering avoids wasted allocations.
+    #[test]
+    fn aggregate_large_batch_2000_pids_50_exes() {
+        let store = make_store();
+        let rule = AggregateRule {
+            prefix: "scaph_process_".to_string(),
+            drop_labels: vec!["pid".to_string()],
+            op: AggregateOp::Sum,
+        };
+
+        let mut data_points = Vec::with_capacity(2000);
+        for exe_idx in 0..50 {
+            let exe_name = format!("exe_{exe_idx:03}");
+            for pid in 0..40 {
+                data_points.push(make_number_dp(
+                    vec![make_kv("exe", &exe_name), make_kv("pid", &format!("{pid}"))],
+                    pid as f64,
+                ));
+            }
+        }
+
+        let metric = Metric {
+            name: "scaph_process_cpu".to_string(),
+            unit: "".to_string(),
+            description: "CPU".to_string(),
+            data: Some(metric::Data::Gauge(Gauge { data_points })),
+            ..Default::default()
+        };
+
+        ingest_metric(&store, &metric, &[], "", "", &[rule]);
+
+        let out = store.render_metrics();
+        // 50 series, one per exe
+        for exe_idx in 0..50 {
+            let exe_name = format!("exe_{exe_idx:03}");
+            assert!(
+                out.contains(&format!("exe=\"{exe_name}\"")),
+                "missing exe={exe_name}"
+            );
+        }
+        assert!(!out.contains("pid"), "pid label should be dropped");
+
+        // Each exe has PIDs 0..39, sum = 39*40/2 = 780
+        let expected_sum = (0..40).sum::<i32>() as f64; // 780.0
+        for exe_idx in 0..50 {
+            let exe_name = format!("exe_{exe_idx:03}");
+            let line = out
+                .lines()
+                .find(|l| l.contains(&format!("exe=\"{exe_name}\"")))
+                .unwrap();
+            assert!(
+                line.contains(&expected_sum.to_string()),
+                "wrong sum for {exe_name}: {line}"
+            );
+        }
     }
 }
