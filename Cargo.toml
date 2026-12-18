@@ -4,6 +4,7 @@ version = "0.3.0"
 edition = "2024"
 license = "Apache-2.0"
 description = "Minimal Rust OTLP metrics collector → Prometheus /metrics exporter"
+repository = "https://github.com/ehlerst/rotel-collector"
 
 [lib]
 name = "rotel_collector"
