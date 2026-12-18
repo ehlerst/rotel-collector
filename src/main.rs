@@ -2,6 +2,7 @@ use axum::Router;
 use clap::Parser;
 use rotel_collector::grpc;
 use rotel_collector::http_otlp;
+use rotel_collector::ingest::AggregateRule;
 use rotel_collector::prom_http;
 use rotel_collector::proto;
 use rotel_collector::store;
@@ -32,6 +33,14 @@ struct Args {
     /// Maximum number of active time series.
     #[arg(long, default_value = "100000")]
     max_series: usize,
+
+    /// Repeatable label-aggregation rule: prefix=<prefix>,drop=<label[;label]>,op=<sum|avg|min|max>.
+    #[arg(long = "aggregate-rule", value_parser = parse_aggregate_rule)]
+    aggregate_rules: Vec<AggregateRule>,
+}
+
+fn parse_aggregate_rule(s: &str) -> Result<AggregateRule, String> {
+    s.parse()
 }
 
 #[tokio::main]
@@ -45,11 +54,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         stale_after_secs: args.stale_after,
     }));
 
+    let rules = Arc::new(args.aggregate_rules);
+
     // --- Background staleness reaper ---
     let _reaper = store.start_reaper();
 
     // --- gRPC OTLP server ---
-    let grpc_svc = grpc::GrpcMetricsService::new(Arc::clone(&store));
+    let grpc_svc = grpc::GrpcMetricsService::new(Arc::clone(&store), Arc::clone(&rules));
     let grpc_addr = args.grpc_listen;
     let grpc_server = Server::builder()
         .add_service(
@@ -60,10 +71,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // --- HTTP OTLP server ---
     let http_store = Arc::clone(&store);
+    let http_rules = Arc::clone(&rules);
     let otlp_router = Router::new().route(
         "/v1/metrics",
         axum::routing::post(|headers: axum::http::HeaderMap, body: axum::body::Bytes| {
-            http_otlp::otlp_metrics_handler(http_store, headers, body)
+            http_otlp::otlp_metrics_handler(http_store, http_rules, headers, body)
         }),
     );
     let http_addr = args.http_listen;

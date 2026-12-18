@@ -3,7 +3,7 @@
 //! Accepts both `application/x-protobuf` and `application/json` with optional
 //! parameters (e.g. `; charset=utf-8`) and optional `Content-Encoding: gzip`.
 
-use crate::ingest::ingest_metrics;
+use crate::ingest::{self, ingest_metrics};
 use crate::proto::opentelemetry::proto::collector::metrics::v1::{
     ExportMetricsServiceRequest, ExportMetricsServiceResponse,
 };
@@ -495,6 +495,7 @@ fn is_protobuf(content_type: &str) -> bool {
 /// matching response format.
 pub async fn otlp_metrics_handler(
     store: Arc<MetricStore>,
+    rules: Arc<Vec<ingest::AggregateRule>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> impl IntoResponse {
@@ -559,7 +560,7 @@ pub async fn otlp_metrics_handler(
     };
 
     // Ingest
-    ingest_metrics(&store, &req);
+    ingest_metrics(&store, &req, &rules);
 
     // Build response
     if is_json_req {

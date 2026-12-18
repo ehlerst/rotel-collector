@@ -128,7 +128,8 @@ async fn grpc_ingest_and_scrape() {
     let metrics_addr = find_available_addr();
 
     // Start gRPC server
-    let grpc_svc = rotel_collector::grpc::GrpcMetricsService::new(Arc::clone(&store));
+    let grpc_svc =
+        rotel_collector::grpc::GrpcMetricsService::new(Arc::clone(&store), Arc::new(Vec::new()));
     let grpc_server = tonic::transport::Server::builder()
         .add_service(
             rotel_collector::proto::opentelemetry::proto::collector::metrics::v1::metrics_service_server::MetricsServiceServer::new(grpc_svc),
@@ -201,12 +202,14 @@ async fn http_otlp_ingest_and_scrape() {
 
     // Start HTTP OTLP server
     let otlp_store = Arc::clone(&store);
+    let otlp_rules: Arc<Vec<rotel_collector::ingest::AggregateRule>> = Arc::new(Vec::new());
     let otlp_router = axum::Router::new().route(
         "/v1/metrics",
         axum::routing::post(
             move |headers: axum::http::HeaderMap, body: axum::body::Bytes| {
                 rotel_collector::http_otlp::otlp_metrics_handler(
                     Arc::clone(&otlp_store),
+                    Arc::clone(&otlp_rules),
                     headers,
                     body,
                 )
@@ -268,12 +271,14 @@ async fn http_otlp_ingest_and_scrape() {
 async fn start_http_server(store: Arc<MetricStore>) -> SocketAddr {
     let addr = find_available_addr();
     let otlp_store = Arc::clone(&store);
+    let otlp_rules: Arc<Vec<rotel_collector::ingest::AggregateRule>> = Arc::new(Vec::new());
     let otlp_router = axum::Router::new().route(
         "/v1/metrics",
         axum::routing::post(
             move |headers: axum::http::HeaderMap, body: axum::body::Bytes| {
                 rotel_collector::http_otlp::otlp_metrics_handler(
                     Arc::clone(&otlp_store),
+                    Arc::clone(&otlp_rules),
                     headers,
                     body,
                 )
@@ -377,12 +382,14 @@ async fn start_http_and_metrics(store: Arc<MetricStore>) -> (SocketAddr, SocketA
     let metrics_addr = find_available_addr();
 
     let otlp_store = Arc::clone(&store);
+    let otlp_rules: Arc<Vec<rotel_collector::ingest::AggregateRule>> = Arc::new(Vec::new());
     let otlp_router = axum::Router::new().route(
         "/v1/metrics",
         axum::routing::post(
             move |headers: axum::http::HeaderMap, body: axum::body::Bytes| {
                 rotel_collector::http_otlp::otlp_metrics_handler(
                     Arc::clone(&otlp_store),
+                    Arc::clone(&otlp_rules),
                     headers,
                     body,
                 )
@@ -757,7 +764,8 @@ async fn e2e_grpc_and_http_metrics() {
     let prom_addr = find_available_addr();
 
     // Start gRPC server
-    let grpc_svc = rotel_collector::grpc::GrpcMetricsService::new(Arc::clone(&store));
+    let grpc_svc =
+        rotel_collector::grpc::GrpcMetricsService::new(Arc::clone(&store), Arc::new(Vec::new()));
     let grpc_server = tonic::transport::Server::builder()
         .add_service(
             rotel_collector::proto::opentelemetry::proto::collector::metrics::v1::metrics_service_server::MetricsServiceServer::new(grpc_svc),
@@ -766,12 +774,14 @@ async fn e2e_grpc_and_http_metrics() {
 
     // Start HTTP OTLP server
     let otlp_store = Arc::clone(&store);
+    let otlp_rules: Arc<Vec<rotel_collector::ingest::AggregateRule>> = Arc::new(Vec::new());
     let otlp_router = axum::Router::new().route(
         "/v1/metrics",
         axum::routing::post(
             move |headers: axum::http::HeaderMap, body: axum::body::Bytes| {
                 rotel_collector::http_otlp::otlp_metrics_handler(
                     Arc::clone(&otlp_store),
+                    Arc::clone(&otlp_rules),
                     headers,
                     body,
                 )
