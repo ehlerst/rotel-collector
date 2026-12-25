@@ -1,7 +1,8 @@
 [package]
 name = "rotel-collector"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
+rust-version = "1.101.0"
 license = "Apache-2.0"
 description = "Minimal Rust OTLP metrics collector → Prometheus /metrics exporter"
 repository = "https://github.com/ehlerst/rotel-collector"
@@ -32,3 +33,8 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 
 [build-dependencies]
 tonic-build = "0.13"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+trim-paths = "all"

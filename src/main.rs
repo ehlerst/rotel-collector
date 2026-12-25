@@ -47,10 +47,12 @@ struct Args {
     aggregate_rules: Vec<AggregateRule>,
 }
 
+#[optimize(size)]
 fn parse_aggregate_rule(s: &str) -> Result<AggregateRule, String> {
     s.parse()
 }
 
+#[optimize(size)]
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
@@ -155,6 +157,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Wait for SIGINT or SIGTERM, then return.
+#[optimize(size)]
 async fn shutdown_signal() {
     tokio::signal::ctrl_c()
         .await

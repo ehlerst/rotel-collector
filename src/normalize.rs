@@ -10,6 +10,7 @@
 /// 2. Replace any remaining character not in `[a-zA-Z0-9_]` with `'_'`.
 /// 3. Collapse consecutive `'_'` into a single `'_'`.
 /// 4. Trim leading and trailing `'_'`.
+#[optimize(speed)]
 pub fn normalize_name(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
 
@@ -78,6 +79,7 @@ pub fn unit_suffix(unit: &str) -> Option<&'static str> {
 ///
 /// Order: `normalize(name)` + `unit_suffix(unit)` + `_total` (if monotonic sum).
 /// No suffix is duplicated if the name already ends with it.
+#[optimize(speed)]
 pub fn prometheus_metric_name(otel_name: &str, unit: &str, is_monotonic_sum: bool) -> String {
     let mut name = normalize_name(otel_name);
 
@@ -99,6 +101,7 @@ pub fn prometheus_metric_name(otel_name: &str, unit: &str, is_monotonic_sum: boo
 /// Same rules as `normalize_name` but additionally ensures the first
 /// character is `[a-zA-Z_]` (Prometheus label names must start with a letter
 /// or underscore).
+#[optimize(speed)]
 pub fn sanitize_label_key(raw: &str) -> String {
     let mut name = normalize_name(raw);
 

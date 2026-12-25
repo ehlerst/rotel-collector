@@ -174,11 +174,13 @@ impl AggregateRuleConfig {
     }
 }
 
+#[optimize(size)]
 fn parse_listen(s: &str, what: &str) -> Result<SocketAddr, String> {
     s.parse::<SocketAddr>()
         .map_err(|e| format!("invalid {what} address {s:?}: {e}"))
 }
 
+#[optimize(size)]
 fn resolve_listen(
     cli: Option<SocketAddr>,
     from_file: &Option<String>,

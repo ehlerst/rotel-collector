@@ -392,6 +392,7 @@ impl MetricStore {
 // ---------------------------------------------------------------------------
 
 /// Build a deterministic string key from sorted attribute pairs.
+#[optimize(speed)]
 fn make_key(
     resource_attrs: &[(String, String)],
     scope_name: &str,
@@ -424,6 +425,7 @@ fn make_key(
 /// Build a Prometheus label string like `key1="val1",key2="val2"`.
 ///
 /// Includes promoted resource attrs, scope labels, and data-point attrs.
+#[optimize(speed)]
 fn build_labels(
     resource_attrs: &str,
     scope_name: &str,
@@ -476,6 +478,7 @@ fn parse_attr_string(s: &str) -> Vec<(String, String)> {
     pairs
 }
 
+#[optimize(speed)]
 fn append_label(out: &mut String, key: &str, value: &str) {
     if !out.is_empty() {
         out.push(',');

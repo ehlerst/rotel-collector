@@ -80,6 +80,7 @@ impl std::str::FromStr for AggregateRule {
 }
 
 /// Ingest an OTLP ExportMetricsServiceRequest into the store.
+#[optimize(speed)]
 pub fn ingest_metrics(
     store: &MetricStore,
     req: &ExportMetricsServiceRequest,
@@ -129,6 +130,7 @@ pub fn ingest_metrics(
     }
 }
 
+#[optimize(speed)]
 fn ingest_metric(
     store: &MetricStore,
     metric: &crate::proto::opentelemetry::proto::metrics::v1::Metric,
@@ -249,6 +251,7 @@ fn ingest_metric(
     }
 }
 
+#[optimize(speed)]
 fn data_point_value(dp: &crate::proto::opentelemetry::proto::metrics::v1::NumberDataPoint) -> f64 {
     match &dp.value {
         Some(v) => match v {
@@ -265,6 +268,7 @@ fn data_point_value(dp: &crate::proto::opentelemetry::proto::metrics::v1::Number
 
 /// Group data points by their remaining attributes (after stripping drop_labels)
 /// and aggregate values according to the rule's operation.
+#[optimize(speed)]
 fn aggregate_number_points(
     data_points: &[crate::proto::opentelemetry::proto::metrics::v1::NumberDataPoint],
     rule: &AggregateRule,

@@ -493,6 +493,7 @@ fn is_protobuf(content_type: &str) -> bool {
 /// Handle POST /v1/metrics — decode protobuf or JSON body, submit for
 /// ingestion (immediate or buffered depending on the batcher's flush
 /// interval), and return the matching response format.
+#[optimize(speed)]
 pub async fn otlp_metrics_handler(
     batcher: Arc<IngestBatcher>,
     headers: HeaderMap,
@@ -637,12 +638,14 @@ pub async fn otlp_metrics_handler(
 // Decode helpers
 // ---------------------------------------------------------------------------
 
+#[optimize(speed)]
 fn decode_json(payload: &[u8]) -> Result<ExportMetricsServiceRequest, String> {
     let json_req: json_adapter::Request =
         serde_json::from_slice(payload).map_err(|e| e.to_string())?;
     Ok(json_req.into_prost())
 }
 
+#[optimize(speed)]
 fn decompress_gzip(data: &[u8]) -> Result<Vec<u8>, std::io::Error> {
     use flate2::read::GzDecoder;
     use std::io::Read;
@@ -653,6 +656,7 @@ fn decompress_gzip(data: &[u8]) -> Result<Vec<u8>, std::io::Error> {
     Ok(out)
 }
 
+#[optimize(speed)]
 fn compress_gzip(data: &[u8]) -> Result<Vec<u8>, std::io::Error> {
     use flate2::Compression;
     use flate2::write::GzEncoder;

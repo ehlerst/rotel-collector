@@ -4,6 +4,38 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>rotel-collector — Minimal Rust OTLP → Prometheus Collector</title>
+  <meta name="description" content="rotel-collector is a minimal, high-performance Rust OpenTelemetry (OTLP) metrics collector that ingests gRPC and HTTP protobuf/JSON metrics and exposes a Prometheus /metrics endpoint." />
+  <meta name="keywords" content="rotel-collector, OpenTelemetry OTLP collector, Prometheus exporter, Rust OTLP to Prometheus, OTLP gRPC HTTP collector, lightweight metrics collector" />
+  <meta name="robots" content="index, follow" />
+  <link rel="canonical" href="https://ehlerst.github.io/rotel-collector/" />
+  <link rel="sitemap" type="application/xml" title="Sitemap" href="https://ehlerst.github.io/rotel-collector/sitemap.xml" />
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="rotel-collector — Minimal Rust OTLP → Prometheus Collector" />
+  <meta property="og:description" content="Ingest OpenTelemetry OTLP gRPC and HTTP protobuf/JSON metrics and export them to Prometheus /metrics with a minimal Rust binary." />
+  <meta property="og:url" content="https://ehlerst.github.io/rotel-collector/" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="rotel-collector — Minimal Rust OTLP → Prometheus Collector" />
+  <meta name="twitter:description" content="Minimal Rust OTLP metrics collector exposing Prometheus /metrics over HTTP." />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "rotel-collector",
+    "operatingSystem": "Linux",
+    "applicationCategory": "DeveloperApplication",
+    "softwareVersion": "0.4.0",
+    "license": "https://www.apache.org/licenses/LICENSE-2.0",
+    "url": "https://ehlerst.github.io/rotel-collector/",
+    "codeRepository": "https://github.com/ehlerst/rotel-collector",
+    "programmingLanguage": "Rust",
+    "description": "Minimal Rust OTLP metrics collector that ingests OpenTelemetry gRPC/HTTP metrics and exports them to Prometheus /metrics."
+  }
+  </script>
   <style>
     :root {
       --bg: #0b0f17;
